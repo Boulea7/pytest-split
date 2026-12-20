@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from operator import itemgetter
 from typing import TYPE_CHECKING, NamedTuple
 
+import pytest
+
 from pytest_split.ipynb_compatibility import _is_ipy_notebook
 
 if TYPE_CHECKING:
@@ -122,7 +124,12 @@ class DurationBasedChunksAlgorithm(AlgorithmBase):
     """
 
     def __call__(
-        self, splits: int, items: "list[nodes.Item]", durations: "dict[str, float]"
+        self,
+        splits: int,
+        items: "list[nodes.Item]",
+        durations: "dict[str, float]",
+        *,
+        last_failed: bool = False,
     ) -> "list[TestGroup]":
         items_with_durations = _get_items_with_durations(items, durations)
         time_per_group = sum(map(itemgetter(1), items_with_durations)) / splits
@@ -138,7 +145,17 @@ class DurationBasedChunksAlgorithm(AlgorithmBase):
         for index, (item, item_duration) in enumerate(items_with_durations):
             remaining_groups = splits - group_idx - 1
             remaining_items = len(items) - index
-            if (
+            if last_failed:
+                # Preserve the original boundaries, even when a shard starts at
+                # zero duration. Report an impossible split before indexing it.
+                if duration[group_idx] >= time_per_group:
+                    if not remaining_groups:
+                        raise pytest.UsageError(
+                            "Cannot split these durations with --lf. "
+                            "Retry without --splits and --group."
+                        )
+                    group_idx += 1
+            elif (
                 selected[group_idx]
                 and remaining_groups
                 and (
